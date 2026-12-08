@@ -48,6 +48,7 @@
 #include "wxSVG/svg.h"
 #endif  // ocpnUSE_SVG
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include <wx/dcmemory.h>
