@@ -590,3 +590,12 @@ const SENTENCE& SENTENCE::operator+=(LATLONG& source) {
 
   return (*this);
 }
+
+const SENTENCE& SENTENCE::operator+=(unsigned long long value) {
+  wxString temp_string;
+  temp_string.Printf(_T("%llu"), value);
+  Sentence += _T(",");
+  Sentence += temp_string;
+  return (*this);
+}
+
