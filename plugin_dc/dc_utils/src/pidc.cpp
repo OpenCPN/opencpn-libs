@@ -3177,12 +3177,48 @@ void piDC::DrawBitmap(const wxBitmap &bitmap, wxCoord x, wxCoord y,
   if (dc) dc->DrawBitmap(bmp, x, y, usemask);
 #ifdef ocpnUSE_GL
   else {
-#ifdef ocpnUSE_GLES  // Do not attempt to do anything with glDrawPixels if using
-                     // opengles
-    return;          // this should not be hit anymore ever anyway
-#endif
+#ifdef USE_ANDROID_GLES2
+    // There is no glDrawPixels in OpenGL ES, draw a textured rectangle
+    wxImage image = bmp.ConvertToImage();
+    if (!image.IsOk()) return;
+    if (usemask && !image.HasAlpha() && image.HasMask()) image.InitAlpha();
+    const int w = image.GetWidth(), h = image.GetHeight();
+    const unsigned char *d = image.GetData();
+    const unsigned char *a = usemask ? image.GetAlpha() : nullptr;
+    std::vector<unsigned char> rgba(4 * w * h);
+    for (int i = 0; i < w * h; i++) {
+      rgba[i * 4 + 0] = d[i * 3 + 0];
+      rgba[i * 4 + 1] = d[i * 3 + 1];
+      rgba[i * 4 + 2] = d[i * 3 + 2];
+      rgba[i * 4 + 3] = a ? a[i] : 255;
+    }
 
-#ifndef USE_ANDROID_GLES2
+    // shortcut: uploads the bitmap on each call, cache the textures if drawing
+    // gets slow
+    GLuint texture;
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // Required for textures with a size which is not a power of two
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 rgba.data());
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    DrawTexture(wxRect(0, 0, w, h), w, h, 1.0, wxPoint(x, y), 0.0,
+                wxPoint(0, 0));
+    glDisable(GL_BLEND);
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDeleteTextures(1, &texture);
+#elif defined(ocpnUSE_GLES)
+    // Do not attempt to do anything with glDrawPixels if using opengles
+    return;
+#else
     wxImage image = bmp.ConvertToImage();
     int w = image.GetWidth(), h = image.GetHeight();
 
@@ -3710,9 +3746,18 @@ void piDC::DrawTexture(wxRect texRect, int width, int height, float scaleFactor,
         glUniformMatrix4fv( matloc, 1, GL_FALSE, (const GLfloat*)Q);
 #endif
 
+  // Drawing of texts leaves its translation in the shader
+  mat4x4 identity;
+  mat4x4_identity(identity);
+  glUniformMatrix4fv(glGetUniformLocation(program, "TransformMatrix"), 1,
+                     GL_FALSE, (const GLfloat *)identity);
+
   // Perform the actual drawing.
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
+  // The arrays are on our stack, do not leave them enabled
+  glDisableVertexAttribArray(mPosAttrib);
+  glDisableVertexAttribArray(mUvAttrib);
   glUseProgram(0);
 #endif
 }
